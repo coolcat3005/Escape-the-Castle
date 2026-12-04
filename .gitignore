@@ -1,4 +1,7 @@
+# Keep the API key secret - never upload this file to GitHub
 .env
+
+# Python clutter
 __pycache__/
 *.pyc
 .pytest_cache/
