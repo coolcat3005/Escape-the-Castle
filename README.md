@@ -81,8 +81,23 @@ git push -u origin main
 ```
 Commit after each feature works (for example "Add inventory system") to keep a clear record of development.
 
-## Next step: Streamlit
+## Streamlit version (app.py)
 
-`game_logic.py` is ready to reuse. A Streamlit page only needs to call
-`new_game()`, `get_scene()`, `apply_choice()` and `get_ending()`, storing the
-state in `st.session_state` and turning each choice into a button.
+```
+py -m streamlit run app.py
+```
+The game opens in your browser. Seven rooms: Cell, Corridor, Crypt, Library,
+Guard Room, Dungeon and Castle Gate.
+
+- Items matter: the Rusty Dagger wins the fight with the knight, the Iron Key
+  unlocks the gate, the Red Potion can be drunk from the sidebar.
+- Random events: dice rolls in the Library, the Guard Room and the Castle Gate.
+- Two successful endings (unlock the gate or force it open) and one
+  unsuccessful ending (health reaches 0). Play Again restarts the game.
+- Sidebar with health, how-to-play help, AI status and a Restart button.
+
+## Gemini AI narration
+
+The Guard Room fight and the escape are narrated by Gemini. Python decides
+the outcome first, and the AI only describes it, so it can never change health,
+items or the result. If there is no key or Gemini fails, normal text is shown.
