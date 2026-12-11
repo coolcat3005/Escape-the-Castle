@@ -7,3 +7,6 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+
+# Streamlit secrets (API key when running online)
+.streamlit/secrets.toml

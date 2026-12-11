@@ -41,7 +41,12 @@ ENV_FILE = Path(__file__).parent / ".env"   # the .env file next to app.py
 
 
 def read_key_from_env_file():
-    """Read GEMINI_API_KEY from the .env file (works even without python-dotenv)."""
+    """Find the Gemini key: Streamlit Cloud 'Secrets' first, then the local .env file."""
+    try:
+        if "GEMINI_API_KEY" in st.secrets:          # used when the app is online
+            return str(st.secrets["GEMINI_API_KEY"]).strip()
+    except Exception:
+        pass                                         # no secrets file - that's fine locally
     if load_dotenv is not None:
         load_dotenv(ENV_FILE, override=True)
     if os.getenv("GEMINI_API_KEY"):
@@ -60,7 +65,8 @@ def explain_missing_key():
     if not ENV_FILE.exists():
         if Path(str(ENV_FILE) + ".txt").exists():
             return "Your key file is called .env.txt - rename it to just .env"
-        return "No .env file found next to app.py."
+        return ("No .env file found next to app.py. (Online? Add GEMINI_API_KEY in the "
+                "app's Settings > Secrets on Streamlit Cloud.)")
     if ENV_FILE.stat().st_size == 0:
         return "Your .env file is empty - paste your key in and press Ctrl + S to save."
     return "The .env file doesn't contain a line starting GEMINI_API_KEY="
@@ -197,6 +203,50 @@ def change_health(amount):
     st.session_state.health = max(0, min(st.session_state.max_health, new_health))
 
 
+def take_damage(amount):
+    """Lose health (never below 0)."""
+    change_health(-amount)
+
+
+def heal_player(amount):
+    """Gain health (never above the max). Returns how much was actually healed."""
+    before = st.session_state.health
+    change_health(amount)
+    return st.session_state.health - before
+
+
+def has_item(item):
+    return item in st.session_state.inventory
+
+
+def chance_encounter(button_label, room, action, needed, win_outcome, win_fallback,
+                     lose_outcome, lose_fallback, damage, helpful_item=None,
+                     escape_ending=None, can_retry=False):
+    """A button with a dice roll. Python decides win or lose FIRST, then Gemini describes it.
+    helpful_item: if the player carries it, their roll gets +2.
+    escape_ending: if given, winning ends the game with this ending title.
+    can_retry: if True, losing lets the player try again (if they survive)."""
+    if not st.button(button_label):
+        return
+    roll = roll_dice()
+    bonus = 2 if helpful_item and has_item(helpful_item) else 0
+    total = roll + bonus
+    dice_text = f"🎲 You rolled {roll}"
+    dice_text += f" + {bonus} from your {helpful_item} = {total}" if bonus else ""
+    dice_text += f" (needed {needed}+). "
+
+    if total >= needed:
+        story, note = generate_story(room, action, win_outcome, win_fallback)
+        if escape_ending:
+            st.session_state.game_won = True
+            st.session_state.ending = escape_ending
+        set_result("success", dice_text + story, note=note)
+    else:
+        take_damage(damage)
+        story, note = generate_story(room, action, lose_outcome, lose_fallback)
+        set_result("damage", dice_text + story, damage, note=note, complete=not can_retry)
+
+
 def roll_dice():
     """Random number from 1 to 6 for chance-based events."""
     return random.randint(1, 6)
@@ -257,8 +307,16 @@ def show_result():
         st.write(message)
     elif kind == "success":
         st.success(message)
-    elif kind == "danger":
-        st.error(message)
+    elif kind == "heal":
+        if st.session_state.result_value:
+            st.success(f"❤️ HEALED: +{st.session_state.result_value} health")
+        st.write(message)
+    elif kind in ("danger", "damage"):
+        if kind == "damage" and st.session_state.result_value:
+            st.error(f"💔 DAMAGE: -{st.session_state.result_value} health")
+            st.write(message)
+        else:
+            st.error(message)
     else:
         st.info(message)
     if st.session_state.result_note:
@@ -401,95 +459,104 @@ else:
             show_continue_button()
 
     # ============================================================
-    # ROOM 3 - CRYPT
+    # ROOM 3 - CRYPT (DICE: 3-6 FINDS THE KEY, 1-2 COSTS 1 HEALTH)
     # ============================================================
     elif room == "crypt":
-        show_room("⚰️ The Crypt", "A heavy iron key glints beside a stone coffin.")
+        show_room("⚰️ The Crypt", "A metal object glints beside a stone coffin.")
         if not st.session_state.action_complete:
             left, right = st.columns(2)
             with left:
                 if st.button("🔎 Investigate"):
-                    add_item("Iron Key")
-                    narrate("The Crypt", "investigate the stone coffin",
-                            "You find an Iron Key beside the coffin. It looks old and important.",
-                            "item", "Iron Key")
+                    roll = roll_dice()
+                    dice_text = f"🎲 You rolled {roll} (needed 3+). "
+                    if roll >= 3:
+                        add_item("Iron Key")
+                        story, note = generate_story(
+                            "The Crypt", "investigate the object beside a coffin",
+                            "The player safely finds an Iron Key.",
+                            "You carefully lift a heavy iron key from the stone floor.")
+                        set_result("item", dice_text + story, "Iron Key", note=note)
+                    else:
+                        take_damage(1)
+                        story, note = generate_story(
+                            "The Crypt", "investigate the object beside a coffin",
+                            "A skeletal hand attacks the player, who loses 1 health "
+                            "and does not get the key.",
+                            "A skeletal hand bursts from the coffin and claws your arm!")
+                        set_result("damage", dice_text + story, 1, note=note)
             with right:
                 if st.button("🚪 Leave the crypt"):
                     narrate("The Crypt", "leave the crypt",
-                            "You leave the crypt without taking the key.")
+                            "You leave the crypt without touching the coffin.")
         else:
             show_result()
             show_continue_button()
 
     # ============================================================
-    # ROOM 4 - LIBRARY (RANDOM EVENT)
+    # ROOM 4 - LIBRARY (DICE: 3-6 HEALS FULLY, 1-2 COSTS 1 HEALTH)
     # ============================================================
     elif room == "library":
-        show_room("📚 The Forgotten Library", "A strange green light shines from an old book.")
+        show_room("📚 The Forgotten Library", "A strange green book glows on a shelf.")
         if not st.session_state.action_complete:
             left, right = st.columns(2)
             with left:
                 if st.button("📖 Read the book"):
                     roll = roll_dice()
+                    dice_text = f"🎲 You rolled {roll} (needed 3+). "
                     if roll >= 3:
-                        change_health(1)
-                        narrate("The Forgotten Library", "read the glowing green book",
-                                "The pages glow softly and warmth fills you. You gain 1 health.",
-                                "success", note_prefix=f"🎲 You rolled {roll} (needed 3+). ")
+                        healed = heal_player(st.session_state.max_health)
+                        if healed > 0:
+                            story, note = generate_story(
+                                "The Forgotten Library", "read the glowing book",
+                                "The book fully heals the player.",
+                                "Warm light flows from the pages and your injuries heal.")
+                        else:
+                            story, note = generate_story(
+                                "The Forgotten Library", "read the glowing book",
+                                "The player is already at full health, so nothing changes.",
+                                "The book glows, but your health is already full.")
+                        set_result("heal", dice_text + story, healed, note=note)
                     else:
-                        change_health(-1)
-                        narrate("The Forgotten Library", "read the glowing green book",
-                                "Green flames leap from the pages and burn your hands. You lose 1 health.",
-                                "danger", note_prefix=f"🎲 You rolled {roll} (needed 3+). ")
+                        take_damage(1)
+                        story, note = generate_story(
+                            "The Forgotten Library", "read the glowing book",
+                            "The cursed book causes the player to lose 1 health.",
+                            "The writing twists across the page. Sharp pain hits you.")
+                        set_result("damage", dice_text + story, 1, note=note)
             with right:
                 if st.button("🚪 Leave it alone"):
                     narrate("The Forgotten Library", "leave the book alone",
-                            "You leave the glowing book on its shelf and move on.")
+                            "You decide not to touch the strange book and continue safely.")
         else:
             show_result()
             show_continue_button()
 
     # ============================================================
-    # ROOM 5 - GUARD ROOM (AI NARRATION, ITEM MATTERS)
+    # ROOM 5 - GUARD ROOM (CHANCE ENCOUNTERS - THE DAGGER HELPS)
     # ============================================================
     elif room == "guard_room":
         show_room("⚔️ The Guard Room",
                   'A ghostly knight blocks the doorway. "No prisoner leaves this castle."')
         if not st.session_state.action_complete:
+            if has_item("Rusty Dagger"):
+                st.caption("🗡️ Your Rusty Dagger will help if you fight (+2 to your roll).")
             left, right = st.columns(2)
             with left:
-                if st.button("⚔️ Fight the knight"):
-                    # IMPORTANT: Python decides the result BEFORE AI is called
-                    if "Rusty Dagger" in st.session_state.inventory:
-                        outcome = "The player defeats the knight with the rusty dagger and is not hurt"
-                        fallback = ("You strike with your Rusty Dagger. The knight's armour "
-                                    "crashes to the floor and the ghost fades away.")
-                        result_type = "success"
-                    else:
-                        change_health(-2)
-                        outcome = ("The player has no weapon, is hurt (loses 2 health) "
-                                   "but forces their way past the knight")
-                        fallback = ("Without a weapon, the knight's blade cuts you before you "
-                                    "shove past. -2 health.")
-                        result_type = "danger"
-                    story, note = generate_story("The Guard Room", "fight the ghostly knight",
-                                                 outcome, fallback)
-                    set_result(result_type, story, note=note)
+                chance_encounter(
+                    "⚔️ Fight the knight", "The Guard Room", "fight the ghostly knight",
+                    4, "The player defeats the knight and can continue.",
+                    "You dodge the sword and strike back. The armour crashes down.",
+                    "The player escapes the fight but loses 2 health.",
+                    "The knight strikes you before you can escape.",
+                    2, helpful_item="Rusty Dagger")
             with right:
-                if st.button("🏃 Run past"):
-                    roll = roll_dice()
-                    if roll >= 4:
-                        outcome = "The player escapes past the knight without injury"
-                        fallback = "You sprint past the knight and escape through the doorway."
-                        result_type = "success"
-                    else:
-                        change_health(-1)
-                        outcome = "The knight's sword grazes the player (loses 1 health) as they run past"
-                        fallback = "The knight's sword grazes your arm as you dash past. -1 health."
-                        result_type = "danger"
-                    story, note = generate_story("The Guard Room", "run past the ghostly knight",
-                                                 outcome, fallback)
-                    set_result(result_type, f"🎲 You rolled {roll} (needed 4+). {story}", note=note)
+                chance_encounter(
+                    "🏃 Run past", "The Guard Room", "run past the ghostly knight",
+                    4, "The player runs past the knight successfully.",
+                    "You sprint past the knight and escape through the doorway.",
+                    "The player escapes but loses 1 health while running.",
+                    "You escape, but the knight's blade catches you as you run.",
+                    1)
         else:
             show_result()
             show_continue_button()
@@ -542,22 +609,14 @@ else:
                     st.session_state.ending = "🗝️ The Key Bearer's Escape"
                     set_result("success", story, note=note)
             else:
-                st.caption("🔒 The gate is locked. If only you had a key...")
+                st.warning("🔒 The gate is locked. Without a key, you must climb through an opening in the wall.")
         with right:
-            if st.button("💪 Force the gate open"):
-                roll = roll_dice()
-                if roll >= 5:
-                    story, note = generate_story(
-                        "The Castle Gate", "force the gate open with their bare hands",
-                        "The rusty hinges snap and the player escapes the castle",
-                        "With one last heave the rusty hinges snap. You squeeze through "
-                        "into the cold night air. You are free!")
-                    st.session_state.game_won = True
-                    st.session_state.ending = "💪 The Daring Escape"
-                    set_result("success", f"🎲 You rolled {roll} (needed 5+). {story}", note=note)
-                else:
-                    change_health(-2)
-                    # complete=False so the player can try again (if they survive)
-                    set_result("danger", f"🎲 You rolled {roll} (needed 5+). The gate won't "
-                                         "budge and you strain yourself. -2 health. Try again?",
-                               complete=False)
+            # complete=False on failure, so the player can try again if they survive
+            chance_encounter(
+                "🧗 Climb through the opening", "The Castle Gate",
+                "climb through a dangerous opening in the ruined wall",
+                4, "The player climbs through the wall and escapes the castle.",
+                "You squeeze through the ruined wall and land outside. You are free!",
+                "The player slips, loses 1 health, and does NOT escape.",
+                "You slip and crash painfully against the stone wall.",
+                1, escape_ending="🧗 The Daring Escape", can_retry=True)

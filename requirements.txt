@@ -1,4 +1,4 @@
-pytest
-python-dotenv
-google-genai
 streamlit
+google-genai
+python-dotenv
+pytest
