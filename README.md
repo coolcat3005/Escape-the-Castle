@@ -2,7 +2,7 @@
 
 **An interactive fantasy adventure game built in Python, Streamlit and Google Gemini AI.**
 
-## ▶️ [Click here to play the game online](https://escape-the-castle-tkwmkhvgpn8jbkiknkgcst.streamlit.app/)
+## ▶️ [Click here to play the game online](https://r-escape-the-castle.streamlit.app/).
 
 No download needed. It runs in your web browser on a computer, tablet or phone.
 
