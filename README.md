@@ -171,6 +171,6 @@ You can get a free key from [Google AI Studio](https://aistudio.google.com/api-k
 
 ## 👩‍💻 Author
 
-**Reem Jouzaa**, created as part of the Code Nation Python course, December 2026.
+**R**, created as part of the Code Nation Python course, December 2026.
 
 Thanks for playing! 🏰
